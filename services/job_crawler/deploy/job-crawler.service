@@ -1,0 +1,11 @@
+[Unit]
+Description=Comprehensive Remote Job Crawler (Single Run)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/sd/services/job_crawler
+ExecStart=/usr/bin/env python3 -m job_crawler.cli --once
+StandardOutput=journal
+StandardError=journal
