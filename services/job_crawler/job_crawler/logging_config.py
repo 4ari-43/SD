@@ -22,6 +22,8 @@ def configure_logging(
     backup_count: int = 3,
 ) -> logging.Logger:
     """Configure root logger to write to both log_file and stdout."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     log_path = Path(log_file)
     log_path.parent.mkdir(parents=True, exist_ok=True)
 

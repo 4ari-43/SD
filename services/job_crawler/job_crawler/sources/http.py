@@ -72,6 +72,12 @@ class HttpClient:
 
                 if attempt < total_attempts:
                     delay = self.backoff_factor * (2 ** (attempt - 1))
+                    if isinstance(exc, requests.HTTPError) and exc.response is not None and exc.response.status_code == 429:
+                        retry_after = exc.response.headers.get("Retry-After", "")
+                        if retry_after.isdigit() and int(retry_after) <= 60:
+                            delay = max(delay, int(retry_after))
+                        else:
+                            raise SourceFetchError(f"{source_name} rate limited the crawl; retry on a later cycle") from exc
                     logger.warning(
                         "Attempt %d/%d failed for %s (%s). Retrying in %.1fs...",
                         attempt,
@@ -94,6 +100,7 @@ class HttpClient:
             accept="application/json",
         )
         try:
+            response.encoding = "utf-8"
             return response.json()
         except ValueError as exc:
             raise SourceFetchError(f"Invalid JSON from {source_name}: {exc}") from exc

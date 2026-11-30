@@ -46,6 +46,9 @@ function publicListing(item: IndexedOpportunity): SearchHit {
     deadline: deadlineAt?.slice(0, 10) ?? "",
     posted: postedAt?.slice(0, 10) ?? "",
     compensation: item.compensation.label,
+    source: item.source,
+    sourceUrl: item.sourceUrl ?? item.canonicalUrl,
+    applyUrl: item.applyUrl,
   }
 }
 
@@ -66,12 +69,13 @@ async function timed<T>(timings: Timings, stage: keyof Timings, work: () => Prom
 
 async function rank(input: SearchRequest, now: Date, signal: AbortSignal, timings: Timings) {
   const mode = rankMode()
-  const limit = deadline(250, signal)
+  const lexicalBudget = deadline(450, signal)
+  const semanticBudget = deadline(250, signal)
   const filters = eligibility(input.filters, now)
   const [sparse, dense] = await Promise.allSettled([
-    timed(timings, "lexicalMs", () => lexical(input.query, filters, limit)),
+    timed(timings, "lexicalMs", () => lexical(input.query, filters, lexicalBudget)),
     mode !== "bm25"
-      ? timed(timings, "semanticMs", async () => vector(await queryEmbedding(input.query, limit), embeddingVersion(), filters, limit))
+      ? timed(timings, "semanticMs", async () => vector(await queryEmbedding(input.query, semanticBudget), embeddingVersion(), filters, semanticBudget))
       : Promise.resolve([]),
   ])
   if (sparse.status === "rejected" && (dense.status === "rejected" || !dense.value.length)) throw sparse.reason
@@ -143,14 +147,13 @@ export async function search(input: SearchRequest, signal: AbortSignal, requestI
     degraded.push(...state.degraded)
     count = { value: state.refs.length, relation: "bounded" }
     const offset = session?.offset ?? 0
-    const finalization = deadline(100, signal)
     let consumed = 0
     const seen = new Set<string>()
     // Most pages need one multi-get. Widen only when stale listings thin the page.
     while (offset + consumed < state.refs.length && results.length < input.pageSize) {
       const batchSize = consumed ? 50 : input.pageSize
       const batch = state.refs.slice(offset + consumed, offset + consumed + batchSize)
-      const current = await currentListings(batch.map(ref => ref.id), finalization)
+      const current = await currentListings(batch.map(ref => ref.id), signal)
       consumed += append(batch, current, seen)
     }
     if (offset + consumed < state.refs.length) {

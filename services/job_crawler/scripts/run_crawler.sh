@@ -12,4 +12,4 @@ else
     PYTHON_BIN="python3"
 fi
 
-exec "${PYTHON_BIN}" -m job_crawler.cli --once "$@"
+exec "${PYTHON_BIN}" -m job_crawler.cli --once --sync "$@"

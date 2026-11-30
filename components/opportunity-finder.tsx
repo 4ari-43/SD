@@ -6,12 +6,11 @@ import Link from "next/link"
 import { SiteHeader } from "@/components/site-header"
 import type { Opportunity } from "@/lib/opportunities"
 import { popularSearches } from "@/lib/opportunities"
-import type { Filters } from "@/lib/search-opportunities"
 import { compensationFilters, modes, periods, types, type SearchHit, type SearchRequest } from "@/lib/search/contracts"
 import { formatListingDate } from "@/lib/search/dates"
 import { useOpportunitySearch, useOpportunitySuggestions } from "./use-opportunity-search"
 
-const initialFilters: Filters = {
+const initialFilters = {
   type: "All",
   location: "",
   mode: "Any",
@@ -20,6 +19,8 @@ const initialFilters: Filters = {
   timePeriod: "Any time",
   compensation: "Any",
 }
+
+type Filters = typeof initialFilters
 
 function Highlight({ text, query }: { text: string; query: string }) {
   const index = text.toLowerCase().indexOf(query.toLowerCase())
@@ -259,7 +260,7 @@ export function OpportunityFinder({ initialType }: { initialType?: Opportunity["
             </div>
             {results.data.results.length > 0
               ? <div className="results-grid">{results.data.results.map(item => <OpportunityCard item={item} key={item.id} />)}</div>
-              : !results.data.nextCursor && <div className="empty-results"><span className="empty-icon"><Search size={22} /></span><h3>No opportunities found</h3><p>Try a different search or loosen your filters.</p><button onClick={clear}>Clear search &amp; filters</button></div>}
+              : !results.data.nextCursor && <div className="empty-results"><span className="empty-icon"><Search size={22} /></span><h3>{initialType === "Scholarship" ? "No scholarships found" : "No opportunities found"}</h3><p>{initialType === "Scholarship" && !results.data.count.value && !activeFilterCount(filters) ? "There are no scholarship listings available yet." : "Try a different search or loosen your filters."}</p><button onClick={clear}>Clear search &amp; filters</button></div>}
             {results.error === "expired" && <div className="results-toolbar" role="alert"><span>These results have expired.</span><button className="search-pagination" onClick={results.restart}>Refresh results</button></div>}
             {results.error !== "expired" && results.data.nextCursor && <div className="results-toolbar">
               {results.error === "more" && <span role="alert">More results could not be loaded.</span>}

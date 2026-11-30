@@ -14,6 +14,7 @@ from job_crawler.models import JobListing, utc_now_iso
 from job_crawler.sources.base import JobSource, SourceFetchError
 
 logger = logging.getLogger(__name__)
+FETCH_INTERVALS = {"remotive": 21600, "jobicy": 3600}
 
 
 class JobStoreProtocol(Protocol):
@@ -62,7 +63,11 @@ class JobCrawler:
         )
 
         collected: list[JobListing] = []
+        expired: list[JobListing] = []
         for source in self.sources:
+            interval = FETCH_INTERVALS.get(source.name)
+            if interval and hasattr(self.store, "claim_source") and not self.store.claim_source(source.name, interval):
+                continue
             try:
                 source_listings = source.fetch_jobs()
             except SourceFetchError as exc:
@@ -84,6 +89,7 @@ class JobCrawler:
             for job in source_listings:
                 if is_deadline_expired(job.application_deadline):
                     summary.expired_filtered_count += 1
+                    expired.append(job)
                     continue
                 job.deadline_status = "known" if job.application_deadline else "unknown"
                 active_listings.append(job)
@@ -104,6 +110,8 @@ class JobCrawler:
             collected.extend(matched)
 
         if hasattr(self.store, "upsert_jobs"):
+            if hasattr(self.store, "remove_expired_jobs"):
+                self.store.remove_expired_jobs(expired)
             upsert_result = self.store.upsert_jobs(collected)
             new_listings = upsert_result.inserted
             summary.updated_count = upsert_result.updated_count

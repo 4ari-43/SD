@@ -1,4 +1,4 @@
-import type { Opportunity } from "./opportunities"
+import type { Opportunity } from "../../lib/opportunities.ts"
 
 export type Filters = {
   type: string
@@ -8,11 +8,6 @@ export type Filters = {
   sort: string
   timePeriod: string
   compensation: string
-}
-
-// Replace this in-memory provider with a REST/API request when a backend is ready.
-export async function getOpportunities(): Promise<Opportunity[]> {
-  return import("./opportunities").then(({ opportunities }) => opportunities)
 }
 
 export function filterOpportunities(items: Opportunity[], query: string, filters: Filters) {
@@ -50,23 +45,4 @@ export function filterOpportunities(items: Opportunity[], query: string, filters
   if (filters.sort === "Deadline") return filtered.sort((a, b) => a.deadline.localeCompare(b.deadline))
   if (filters.sort === "Newest") return filtered.sort((a, b) => a.posted.localeCompare(b.posted))
   return filtered
-}
-
-export function getSuggestions(items: Opportunity[], query: string) {
-  const q = query.trim().toLowerCase()
-  if (!q) return []
-  const candidates = new Set<string>()
-  for (const item of items) {
-    candidates.add(item.title)
-    candidates.add(item.category)
-    item.skills.forEach((skill) => candidates.add(skill))
-    candidates.add(item.type === "Scholarship" ? "Scholarship" : `${item.type} opportunities`)
-  }
-  // Popular terms supplement dataset-derived labels while still being truly query-filtered.
-  for (const term of ["Coding", "Computer Science", "Computer Engineering", "Cybersecurity", "Cloud Computing", "Data Science", "AI & Machine Learning", "Web Development", "Fully Funded Scholarships"]) candidates.add(term)
-  return [...candidates].filter((value) => value.toLowerCase().includes(q)).sort((a, b) => {
-    const aStarts = a.toLowerCase().startsWith(q) ? 0 : 1
-    const bStarts = b.toLowerCase().startsWith(q) ? 0 : 1
-    return aStarts - bStarts || a.localeCompare(b)
-  }).slice(0, 7)
 }

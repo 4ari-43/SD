@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { buildOpportunityIndex, searchOpportunityIndex } from "../lib/opportunity-index.ts"
+import { buildOpportunityIndex, searchOpportunityIndex } from "./helpers/opportunity-index.ts"
 import type { Opportunity } from "../lib/opportunities.ts"
-import { filterOpportunities, type Filters } from "../lib/search-opportunities.ts"
+import { filterOpportunities, type Filters } from "./helpers/legacy-opportunity-search.ts"
 
 const sampleListings: Opportunity[] = [
   {
@@ -58,10 +58,10 @@ const queryCases: Array<{ label: string; query: string }> = [
 ]
 
 for (const { label, query } of queryCases) {
-  test(`indexed search matches current search for ${label}`, () => {
+  test(`indexed search matches the legacy scan for ${label}`, () => {
     const indexed = searchOpportunityIndex(index, query).map((item) => item.id)
-    const current = filterOpportunities(sampleListings, query, allFilters).map((item) => item.id)
-    assert.deepEqual(indexed, current)
+    const expected = filterOpportunities(sampleListings, query, allFilters).map((item) => item.id)
+    assert.deepEqual(indexed, expected)
   })
 }
 

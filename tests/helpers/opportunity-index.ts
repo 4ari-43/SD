@@ -1,9 +1,9 @@
-import type { Opportunity } from "./opportunities"
+import type { Opportunity } from "../../lib/opportunities.ts"
 
 /**
  * A substring-preserving search index for opportunity listings.
  *
- * The current search behavior treats each whitespace-separated query term as
+ * The legacy search behavior treats each whitespace-separated query term as
  * an arbitrary substring (rather than a whole word) and ANDs those terms.
  * Trigram postings narrow longer queries; queries shorter than three
  * characters use the full listing set so punctuation and partial words keep

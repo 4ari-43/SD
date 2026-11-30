@@ -23,7 +23,13 @@ export type SearchRequest = {
   cursor?: string
 }
 
-export type SearchHit = Opportunity & { postedAt: string | null; deadlineAt: string | null }
+export type SearchHit = Opportunity & {
+  postedAt: string | null
+  deadlineAt: string | null
+  source?: string
+  sourceUrl?: string
+  applyUrl?: string
+}
 export type SearchResponse = {
   results: SearchHit[]
   nextCursor: string | null
@@ -37,6 +43,8 @@ export type IndexedOpportunity = Omit<Opportunity, "posted" | "deadline" | "comp
   source: string
   sourceVersion: number
   canonicalUrl?: string
+  sourceUrl?: string
+  applyUrl?: string
   canonicalKey: string
   postedAt: string | null
   deadlineAt: string | null

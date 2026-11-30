@@ -10,13 +10,13 @@ from job_crawler.models import JobListing
 from job_crawler.sources.base import JobSource, SourceFetchError
 from job_crawler.sources.http import HttpClient
 
-HIMALAYAS_API_URL = "https://himalayas.app/jobs/api?limit=50"
+HIMALAYAS_API_URL = "https://himalayas.app/jobs/api?limit=20"
 
 
 def _format_himalayas_salary(item: dict[str, Any]) -> str | None:
     sal_min = item.get("minSalary")
     sal_max = item.get("maxSalary")
-    currency = str(item.get("currency") or "USD").strip()
+    currency = str(item.get("currency") or "").strip()
     try:
         min_val = int(float(sal_min)) if sal_min else 0
     except (TypeError, ValueError):
@@ -26,6 +26,8 @@ def _format_himalayas_salary(item: dict[str, Any]) -> str | None:
     except (TypeError, ValueError):
         max_val = 0
 
+    if not currency:
+        return None
     if min_val > 0 and max_val > 0:
         return f"{currency} {min_val:,} - {max_val:,}"
     if min_val > 0:
@@ -96,7 +98,7 @@ class HimalayasSource(JobSource):
             normalize_deadline(item.get("expiryDate"))
             or extract_deadline_from_text(description)
         )
-        apply_url = str(item.get("applicationLink") or guid).strip()
+        apply_url = str(item.get("applicationLink") or "")
 
         return JobListing(
             id=guid,

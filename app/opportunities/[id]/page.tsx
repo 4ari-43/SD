@@ -66,6 +66,9 @@ export default async function OpportunityPage({
             </div>
           </dl>
 
+          {opportunity.applyUrl && <p><a href={opportunity.applyUrl}>Apply for this opportunity</a></p>}
+          {opportunity.sourceUrl && <p><a href={opportunity.sourceUrl}>View original listing ({opportunity.source})</a></p>}
+
           <section className="detail-skills">
             <h2>Skills &amp; focus</h2>
             <div className="tag-row">

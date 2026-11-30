@@ -15,7 +15,9 @@ JOBICY_API_URL = "https://jobicy.com/api/v2/remote-jobs"
 def _format_jobicy_salary(item: dict[str, Any]) -> str | None:
     sal_min = item.get("annualSalaryMin")
     sal_max = item.get("annualSalaryMax")
-    currency = str(item.get("salaryCurrency") or "USD").strip()
+    currency = str(item.get("salaryCurrency") or "").strip()
+    if not currency:
+        return None
     try:
         min_val = int(float(sal_min)) if sal_min else 0
     except (TypeError, ValueError):

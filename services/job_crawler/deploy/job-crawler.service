@@ -6,6 +6,6 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=%h/sd/services/job_crawler
-ExecStart=/usr/bin/env python3 -m job_crawler.cli --once
+ExecStart=/usr/bin/env python3 -m job_crawler.cli --once --sync
 StandardOutput=journal
 StandardError=journal

@@ -31,6 +31,7 @@ export const mapping = {
     dynamic: "strict",
     properties: {
       id: keyword, source: keyword, sourceVersion: { type: "long" }, canonicalUrl: { type: "keyword", index: false },
+      sourceUrl: { type: "keyword", index: false }, applyUrl: { type: "keyword", index: false },
       canonicalKey: keyword, title: { ...textField, fields: { prefix } }, organization: textField,
       type: { ...keyword, fields: { text: textField } }, category: { ...keyword, fields: { text: textField, prefix } },
       location: textField, locationKey: { type: "wildcard" }, mode: keyword, description: textField,
@@ -103,16 +104,24 @@ export function parseListing(raw: unknown): IndexWrite {
   if ((minimum !== undefined || maximum !== undefined) && (!period || !currency)) throw new Error("Amount requires currency and period")
   if (minimum !== undefined && maximum !== undefined && maximum < minimum) throw new Error("Invalid compensation range")
 
-  let canonicalUrl: string | undefined
-  if (input.canonicalUrl != null) {
-    const url = new URL(string(input.canonicalUrl, "canonicalUrl", 2048))
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error("Invalid canonicalUrl")
+  function webUrl(name: string) {
+    const raw = input[name]
+    if (raw == null) return undefined
+    if (typeof raw !== "string" || !raw || raw.length > 2048 || /[\u0000-\u0020\u007f\\]/.test(raw)) {
+      throw new Error(`Invalid ${name}`)
+    }
+    const value = raw
+    const url = new URL(value)
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new Error(`Invalid ${name}`)
+    if (name !== "canonicalUrl") return value
     url.hash = ""
-    canonicalUrl = url.href
+    return url.href
   }
+  const canonicalUrl = webUrl("canonicalUrl")
   const identity = input.canonicalKey == null ? canonicalUrl ?? `${source}:${id}` : string(input.canonicalKey, "canonicalKey", 300)
   const listing: IndexedOpportunity = {
     id, source, sourceVersion, updatedAt, status, type, mode, skills, location, canonicalUrl,
+    sourceUrl: webUrl("sourceUrl"), applyUrl: webUrl("applyUrl"),
     canonicalKey: createHash("sha256").update(identity).digest("hex"),
     title: string(input.title, "title", 250),
     organization: string(input.organization, "organization", 250),
@@ -151,23 +160,44 @@ if (ctx._source.status == 'active' && ctx._source.sourceVersion == params.versio
   ctx.op = 'noop';
 }`
 
-type BulkResult = { items: { update: { status: number; result?: string; error?: { reason?: string } } }[] }
+type BulkUpdate = { status: number; result?: string; error?: { reason?: string } }
+type BulkResult = { items: { update: BulkUpdate }[] }
 
-async function bulk(entries: { id: string; update: object }[], target: string) {
-  if (!entries.length) return 0
+async function bulkUpdates(entries: { id: string; update: object }[], target: string) {
+  if (!entries.length) return []
   const body = entries.map(({ id, update }) =>
     JSON.stringify({ update: { _id: id, retry_on_conflict: 3 } }) + "\n" + JSON.stringify(update) + "\n").join("")
   const result = await openSearch<BulkResult>(`/${target}/_bulk${target === indexName() ? "?require_alias=true" : ""}`, "POST", body, deadline(30000), true)
-  const failures = result.items.filter(row => row.update.status >= 300)
-  if (failures.length) throw new Error(`${failures.length} bulk updates failed: ${failures[0].update.error?.reason ?? failures[0].update.status}`)
-  return result.items.filter(row => row.update.result !== "noop").length
+  if (result.items.length !== entries.length) throw new Error("OpenSearch returned an incomplete bulk response")
+  return result.items.map(row => row.update)
+}
+
+async function bulk(entries: { id: string; update: object }[], target: string) {
+  const updates = await bulkUpdates(entries, target)
+  const failures = updates.filter(update => update.status >= 300)
+  if (failures.length) throw new Error(`${failures.length} bulk updates failed: ${failures[0].error?.reason ?? failures[0].status}`)
+  return updates.filter(update => update.result !== "noop").length
+}
+
+function listingUpdates(items: IndexWrite[]) {
+  return items.map(doc => ({
+    id: doc.id,
+    update: { scripted_upsert: true, upsert: {}, script: { lang: "painless", source: upsertScript, params: { doc } } },
+  }))
 }
 
 export function upsertListings(items: IndexWrite[], target = indexName()) {
-  return bulk(items.map(doc => ({
-    id: doc.id,
-    update: { scripted_upsert: true, upsert: {}, script: { lang: "painless", source: upsertScript, params: { doc } } },
-  })), target)
+  return bulk(listingUpdates(items), target)
+}
+
+export async function syncListings(items: IndexWrite[], target = indexName()) {
+  const updates = await bulkUpdates(listingUpdates(items), target)
+  return updates.flatMap((update, index) => {
+    const item = items[index]
+    if (update.status < 300) return [item.sourceVersion]
+    console.error(`Could not index ${item.id}: ${update.error?.reason ?? update.status}`)
+    return []
+  })
 }
 
 export async function backfillEmbeddings(target = indexName()) {

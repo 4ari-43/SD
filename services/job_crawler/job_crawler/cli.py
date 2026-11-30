@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import signal
+import subprocess
 from pathlib import Path
 from threading import Event
 
 from job_crawler.crawler import JobCrawler
 from job_crawler.database import SqliteJobStore
 from job_crawler.logging_config import configure_logging
+from job_crawler.search_sync import sync_search
 from job_crawler.sources.registry import build_sources
 
 DEFAULT_INTERVAL_SECONDS = 900  # 15 minutes (within 15-20 minute schedule)
@@ -41,6 +44,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run a single crawl cycle and exit (useful for cron or systemd timers).",
     )
+    parser.add_argument("--sync", action="store_true", help="Publish SQLite job changes to OpenSearch after each crawl.")
+    parser.add_argument("--sync-only", action="store_true", help="Publish pending changes without fetching feeds.")
+    parser.add_argument("--preview-index", help="Write to a staging index without acknowledging pending changes.")
     parser.add_argument(
         "--stats",
         action="store_true",
@@ -122,6 +128,17 @@ def main(argv: list[str] | None = None) -> int:
 
         configure_logging(data_dir / "crawler.log", level=args.log_level)
 
+        def publish() -> bool:
+            try:
+                sync_search(store, args.preview_index, preview=bool(args.preview_index))
+                return True
+            except (OSError, subprocess.SubprocessError, ValueError):
+                logging.getLogger(__name__).exception("Search sync failed. Pending changes will be retried.")
+                return False
+
+        if args.sync_only:
+            return 0 if publish() else 1
+
         tags = _parse_csv_list(args.tags, os.environ.get("CRAWL_TAGS"))
         enabled_sources = _parse_csv_list(args.sources, os.environ.get("CRAWL_SOURCES"))
         sources = build_sources(
@@ -132,9 +149,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         crawler = JobCrawler(sources=sources, store=store, tags=tags)
 
-        if args.once:
+        def cycle() -> int:
             summary = crawler.run_once()
+            if (args.sync or args.preview_index) and not publish():
+                return 1
             return 1 if summary.errors and summary.fetched_count == 0 else 0
+
+        if args.once:
+            return cycle()
 
         stop_event = Event()
 
@@ -144,7 +166,12 @@ def main(argv: list[str] | None = None) -> int:
         signal.signal(signal.SIGINT, _handle_signal)
         signal.signal(signal.SIGTERM, _handle_signal)
 
-        crawler.run_forever(interval_seconds=args.interval, stop_event=stop_event)
+        if args.sync or args.preview_index:
+            while not stop_event.is_set():
+                cycle()
+                stop_event.wait(args.interval)
+        else:
+            crawler.run_forever(interval_seconds=args.interval, stop_event=stop_event)
         return 0
     finally:
         store.close()

@@ -53,6 +53,11 @@ test("ingestion validates normalized dates and never guesses compensation or ver
   assert.throws(() => parseListing({ ...cpp, postedAt: "This week" }))
   assert.throws(() => parseListing({ ...cpp, postedAt: "2026-02-30T00:00:00Z" }))
   assert.throws(() => parseListing({ ...cpp, compensation: { minimum: 1000 } }))
+  assert.throws(() => parseListing({ ...cpp, applyUrl: "javascript:alert(1)" }))
+  const applyUrl = "https://himalayas.app/jobs/cpp?utm_source=api"
+  const fromFeed = parseListing({ ...cpp, applyUrl, sourceUrl: "https://himalayas.app/jobs/cpp" })
+  assert.ok("title" in fromFeed)
+  assert.equal(fromFeed.applyUrl, applyUrl)
   const deleted = parseListing({ id: cpp.id, source: cpp.source, sourceVersion: 2, updatedAt: cpp.updatedAt, status: "deleted" })
   assert.equal("title" in deleted, false)
 })

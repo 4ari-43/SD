@@ -91,6 +91,40 @@ class SqliteJobStore:
                     expired_purged_count INTEGER NOT NULL DEFAULT 0,
                     errors_count INTEGER NOT NULL DEFAULT 0
                 );
+
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS search_changes (
+                    version INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(source, external_id)
+                );
+                CREATE TABLE IF NOT EXISTS search_migration (version INTEGER PRIMARY KEY);
+                INSERT INTO search_changes(source, external_id, updated_at)
+                    SELECT source, external_id, updated_at FROM jobs
+                    WHERE NOT EXISTS (SELECT 1 FROM search_migration WHERE version = 1);
+                INSERT OR IGNORE INTO search_migration VALUES (1);
+                CREATE TRIGGER IF NOT EXISTS search_job_insert AFTER INSERT ON jobs
+                BEGIN
+                    INSERT OR REPLACE INTO search_changes(source, external_id, updated_at)
+                        VALUES (NEW.source, NEW.external_id, NEW.updated_at);
+                END;
+                CREATE TRIGGER IF NOT EXISTS search_job_update AFTER UPDATE OF updated_at ON jobs
+                BEGIN
+                    INSERT OR REPLACE INTO search_changes(source, external_id, updated_at)
+                        VALUES (NEW.source, NEW.external_id, NEW.updated_at);
+                END;
+                CREATE TRIGGER IF NOT EXISTS search_job_delete AFTER DELETE ON jobs
+                BEGIN
+                    INSERT OR REPLACE INTO search_changes(source, external_id, updated_at)
+                        VALUES (OLD.source, OLD.external_id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+                END;
+                CREATE TABLE IF NOT EXISTS source_fetches (
+                    source TEXT PRIMARY KEY,
+                    attempted_at INTEGER NOT NULL
+                );
+                COMMIT;
                 """
             )
 
@@ -99,6 +133,37 @@ class SqliteJobStore:
         """Return total number of active jobs currently stored."""
         row = self._conn.execute("SELECT COUNT(*) AS cnt FROM jobs").fetchone()
         return int(row["cnt"]) if row else 0
+
+    def claim_source(self, source: str, interval: int) -> bool:
+        now = int(datetime.now(timezone.utc).timestamp())
+        with self._conn:
+            result = self._conn.execute(
+                """INSERT INTO source_fetches VALUES (?, ?)
+                   ON CONFLICT(source) DO UPDATE SET attempted_at=excluded.attempted_at
+                   WHERE source_fetches.attempted_at <= excluded.attempted_at - ?""",
+                (source, now, interval),
+            )
+        return result.rowcount == 1
+
+    def search_changes(self, after: int = 0, limit: int = 100) -> list[dict[str, Any]]:
+        rows = self._conn.execute(
+            """SELECT c.version, c.source, c.external_id, c.updated_at AS change_time,
+                      j.* FROM search_changes c LEFT JOIN jobs j USING (source, external_id)
+               WHERE c.version > ? ORDER BY c.version LIMIT ?""",
+            (after, limit),
+        )
+        return [dict(row) for row in rows]
+
+    def acknowledge_search_changes(self, versions: list[int]) -> None:
+        with self._conn:
+            self._conn.executemany("DELETE FROM search_changes WHERE version = ?", [(v,) for v in versions])
+
+    def remove_expired_jobs(self, listings: list[JobListing]) -> None:
+        with self._conn:
+            self._conn.executemany(
+                "DELETE FROM jobs WHERE source = ? AND external_id = ?",
+                [job.dedup_key for job in listings],
+            )
 
     def upsert_jobs(self, listings: list[JobListing]) -> UpsertResult:
         """Insert new jobs and update existing jobs when fields change."""
@@ -115,6 +180,7 @@ class SqliteJobStore:
                 deduped[key] = listing
 
         with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
             for listing in deduped.values():
                 tags_json = json.dumps(listing.tags, ensure_ascii=False)
                 deadline_status = "known" if listing.application_deadline else "unknown"
@@ -226,22 +292,17 @@ class SqliteJobStore:
     def purge_expired(self, now: datetime | None = None) -> int:
         """Delete stored jobs whose known application deadline has passed."""
         reference = now or datetime.now(timezone.utc)
-        rows = self._conn.execute(
-            "SELECT id, application_deadline FROM jobs WHERE application_deadline IS NOT NULL"
-        ).fetchall()
-        expired_ids = [
-            int(row["id"])
-            for row in rows
-            if is_deadline_expired(row["application_deadline"], now=reference)
-        ]
-        if not expired_ids:
-            return 0
-
-        placeholders = ",".join("?" for _ in expired_ids)
         with self._conn:
-            self._conn.execute(
-                f"DELETE FROM jobs WHERE id IN ({placeholders})",
-                expired_ids,
+            self._conn.execute("BEGIN IMMEDIATE")
+            rows = self._conn.execute(
+                "SELECT id, application_deadline FROM jobs WHERE application_deadline IS NOT NULL"
+            ).fetchall()
+            expired_ids = [
+                (row["id"],) for row in rows
+                if is_deadline_expired(row["application_deadline"], now=reference)
+            ]
+            self._conn.executemany(
+                "DELETE FROM jobs WHERE id = ?", expired_ids
             )
         return len(expired_ids)
 
